@@ -14,7 +14,7 @@ export default function ProfilePage() {
 }
 
 function ProfileForm({ me }: { me: Me }) {
-  const { user, summary, identity, chain } = me;
+  const { user, summary, identity, identityRequired, links, chain } = me;
   const [name, setName] = useState(user.name);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -53,13 +53,14 @@ function ProfileForm({ me }: { me: Me }) {
             <p className="font-mono text-xs text-muted">{user.walletAddress}</p>
           </div>
           <div className="ml-auto flex gap-2">
-            {identity ? (
-              <Badge tone="green">
-                <BadgeCheck className="size-3" /> Verified
-              </Badge>
-            ) : (
-              <Badge tone="amber">Not verified</Badge>
-            )}
+            {identityRequired &&
+              (identity ? (
+                <Badge tone="green">
+                  <BadgeCheck className="size-3" /> Verified
+                </Badge>
+              ) : (
+                <Badge tone="amber">Not verified</Badge>
+              ))}
             <Badge tone={user.role === "reviewer" ? "brand" : "gray"}>{user.role === "reviewer" ? "Reviewer" : "Contributor"}</Badge>
           </div>
         </div>
@@ -136,19 +137,23 @@ function ProfileForm({ me }: { me: Me }) {
         </h2>
         {identity ? (
           <p className="mt-1 text-sm text-muted">
-            Verified on {new Date(identity.verified_at.replace(" ", "T") + "Z").toLocaleDateString("en-US", { dateStyle: "medium" })}.
+            ORCID {links?.orcid?.subject} connected on{" "}
+            {new Date(identity.verified_at.replace(" ", "T") + "Z").toLocaleDateString("en-US", { dateStyle: "medium" })}.
             One person, one account: other wallets you own can&apos;t open a second account.
           </p>
         ) : (
-          <>
-            <p className="mt-1 text-sm text-muted">Verify once to unlock paid tasks. Each person can hold only one account.</p>
-            <Link
-              href="/verify"
-              className="mt-4 inline-flex h-10 items-center rounded-xl bg-ink px-4 text-sm font-medium text-white hover:bg-ink/85"
-            >
-              Verify identity
-            </Link>
-          </>
+          <p className="mt-1 text-sm text-muted">Connect ORCID once to unlock paid tasks. GitHub is optional.</p>
+        )}
+        <p className="mt-3 text-sm text-muted">
+          GitHub: {links?.github ? `@${links.github.display_name ?? links.github.subject}` : "not connected"}
+        </p>
+        {(!identity || !links?.github) && (
+          <Link
+            href="/verify"
+            className="mt-4 inline-flex h-10 items-center rounded-xl bg-ink px-4 text-sm font-medium text-white hover:bg-ink/85"
+          >
+            {identity ? "Connect GitHub" : "Verify identity"}
+          </Link>
         )}
       </Card>
     </div>

@@ -7,6 +7,9 @@ import { api, refreshAll, useData, type Me } from "@/lib/client";
 import { formatDuration, formatMon, payFor } from "@/lib/money";
 import { Badge, Button, Card, ErrorNote, Logo, Spinner, TxLink, cx } from "@/components/ui";
 import { taskTypeLabel } from "@/components/ProjectCard";
+import { QualityBreakdown } from "@/components/QualityBreakdown";
+import type { QualityAssessment } from "@/lib/quality";
+import { comparisonCriteria, validComparisonCriteria, type ComparisonCriteria } from "@/lib/comparison";
 
 type Payload = Record<string, unknown>;
 type NextTask = {
@@ -26,6 +29,7 @@ type NextTask = {
   timer: { running: boolean; elsewhere: { slug: string; title: string } | null };
 };
 type Result = {
+  quality: QualityAssessment | null;
   status: "approved" | "rejected" | "pending_review";
   note: string | null;
   amount: number;
@@ -270,7 +274,7 @@ export default function TaskPage() {
                 <ErrorNote>{error}</ErrorNote>
                 <div className="flex items-center justify-between">
                   <p className="text-xs text-muted">Task #{task.id}</p>
-                  <Button onClick={submit} loading={sending} disabled={noWallet} className="min-w-40">
+                  <Button onClick={submit} loading={sending} disabled={noWallet || (project.taskType === "compare" && !validComparisonCriteria(answer.criteria))} className="min-w-40">
                     Submit
                   </Button>
                 </div>
@@ -287,6 +291,7 @@ type TaskProps = { p: Payload; answer: Record<string, unknown>; set: (a: Record<
 
 function CompareTask({ p, answer, set }: TaskProps) {
   const rationale = String(answer.rationale ?? "");
+  const criteria = (answer.criteria ?? {}) as Partial<ComparisonCriteria>;
   return (
     <>
       <Card className="p-5">
@@ -321,6 +326,27 @@ function CompareTask({ p, answer, set }: TaskProps) {
           );
         })}
       </div>
+      <Card className="p-5">
+        <h2 className="text-sm font-semibold">Model comparison criteria</h2>
+        <p className="mt-1 text-xs text-muted">Rate each dimension before choosing the overall response.</p>
+        <div className="mt-4 space-y-4">
+          {comparisonCriteria.map(({ key, label, description }) => (
+            <fieldset key={key}>
+              <legend className="text-sm font-medium">{label}</legend>
+              <p className="text-xs text-muted">{description}</p>
+              <div className="mt-2 flex gap-2">
+                {(["A", "B", "tie"] as const).map((value) => (
+                  <button key={value} type="button" aria-pressed={criteria[key] === value}
+                    onClick={() => set({ ...answer, criteria: { ...criteria, [key]: value } })}
+                    className={cx("rounded-lg border px-4 py-2 text-sm", criteria[key] === value ? "border-brand bg-brand-soft text-brand" : "border-line")}>
+                    {value === "tie" ? "Tie" : `Response ${value}`}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+          ))}
+        </div>
+      </Card>
       <Card className="p-5">
         <label className="text-sm font-semibold">Rationale</label>
         <p className="text-xs text-muted">Explain your choice concretely: what is wrong or missing in the other response?</p>
@@ -434,7 +460,8 @@ function ResultBanner({ result, explorer, onClose }: { result: Result; explorer:
         : "border-[#cfe5d9] bg-money-soft text-[#3a6f56]";
   return (
     <div className={cx("animate-rise border-b px-6 py-3", tone)}>
-      <div className="mx-auto flex max-w-4xl items-center gap-3 text-sm">
+      <div className="mx-auto max-w-4xl">
+      <div className="flex items-center gap-3 text-sm">
         {result.status === "rejected" ? (
           <XCircle className="size-5 shrink-0" />
         ) : result.status === "pending_review" ? (
@@ -468,6 +495,8 @@ function ResultBanner({ result, explorer, onClose }: { result: Result; explorer:
         <button onClick={onClose} className="text-xs opacity-70 hover:opacity-100">
           Dismiss
         </button>
+      </div>
+      <QualityBreakdown quality={result.quality} />
       </div>
     </div>
   );

@@ -4,8 +4,11 @@ import { Check, RotateCcw, X } from "lucide-react";
 import { api, refreshAll, useData } from "@/lib/client";
 import { formatDuration, formatMon } from "@/lib/money";
 import { Badge, Button, Card, ErrorNote, Spinner, timeAgo } from "@/components/ui";
+import { QualityBreakdown } from "@/components/QualityBreakdown";
+import type { QualityAssessment } from "@/lib/quality";
 
 type Item = {
+  quality: QualityAssessment | null;
   id: number;
   worker: string;
   project: string;
@@ -142,6 +145,7 @@ function ReviewItem({ item, onDone }: { item: Item; onDone: () => void }) {
         ))}
       </div>
 
+      <QualityBreakdown quality={item.quality} />
       <div className="mt-4 flex flex-col gap-2 sm:flex-row">
         <input
           value={note}

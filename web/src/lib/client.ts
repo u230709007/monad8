@@ -60,6 +60,11 @@ export type Me = {
     payoutThreshold: number;
   };
   identity: { provider: string; verified_at: string } | null;
+  identityRequired: boolean;
+  links: {
+    orcid: { provider: "orcid"; subject: string; display_name: string | null; profile_url: string | null; linked_at: string } | null;
+    github: { provider: "github"; subject: string; display_name: string | null; profile_url: string | null; linked_at: string } | null;
+  };
   summary: {
     withdrawable: number;
     payable: number;

@@ -10,6 +10,7 @@ import { cx } from "./ui";
 const nav = [
   { href: "/", label: "Home" },
   { href: "/projects", label: "Projects" },
+  { href: "/evaluations", label: "Evaluations" },
   { href: "/earnings", label: "Earnings" },
   { href: "/profile", label: "Profile" },
 ];

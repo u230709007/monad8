@@ -1,19 +1,18 @@
-import { handle, requireUser } from "@/lib/auth";
-import { demoProviderEnabled, identityOf, verifyDemo } from "@/lib/identity";
-import { diditConfigured } from "@/lib/didit";
+import { handle, HttpError, requireUser } from "@/lib/auth";
+import { identityOf, identityRequired } from "@/lib/identity";
+import { linkedAccountsOf } from "@/lib/oauth";
+import { githubConfigured, orcidConfigured } from "@/lib/providers";
 
 export const GET = handle(async () => {
   const user = await requireUser();
   return Response.json({
     identity: await identityOf(user.id),
-    providers: [...(diditConfigured() ? ["didit"] : []), ...(demoProviderEnabled() ? ["demo"] : [])],
+    required: identityRequired(),
+    providers: [...(orcidConfigured() ? ["orcid"] : []), ...(githubConfigured() ? ["github"] : [])],
+    links: await linkedAccountsOf(user.id),
   });
 });
 
-/** Verify the person behind this account. Only the demo provider exists so far (local testing). */
-export const POST = handle(async (req: Request) => {
-  const user = await requireUser();
-  const body = (await req.json().catch(() => ({}))) as { country?: string; documentNumber?: string };
-  const identity = await verifyDemo(user, String(body.country ?? ""), String(body.documentNumber ?? ""));
-  return Response.json({ identity });
+export const POST = handle(async () => {
+  throw new HttpError(404, "Connect ORCID to verify this account");
 });

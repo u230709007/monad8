@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "test": "node --test tests/*.test.mjs",
+    "test:integration": "node scripts/test-flow.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

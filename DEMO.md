@@ -36,6 +36,19 @@ Unclear explanations enter manual review. Gold answers and minimum time checks
 also apply in automatic projects. These checks are heuristics and do not establish
 factual correctness. Classification tasks can auto-approve without an explanation.
 
+The result and review screens show a score out of 100, with points for detail,
+specificity, task relevance and a valid decision. Scores below 65 or explanations
+without a matching task word go to manual review. Examples are available for the
+seeded comparison and translation tasks after submission.
+
+## Local integration test
+
+With Foundry installed and web dependencies present, run `forge build` from
+`contracts`, then `npm run test:integration` from `web`. The test starts an
+isolated Anvil chain and temporary app/database. It checks automatic approval,
+manual reviewer approval, transaction receipts and the worker's balance increase.
+It uses public local development accounts and sends no testnet transactions.
+
 ## Presentation backup
 
 Keep a recording of the successful flow in case the network or wallet is slow.

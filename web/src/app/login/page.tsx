@@ -11,7 +11,7 @@ import { Button, ErrorNote, Logo } from "@/components/ui";
 const features = [
   { icon: Clock, title: "Paid by the hour", text: "Every minute you task is tracked and billed at the project's hourly rate." },
   { icon: Wallet, title: "Paid the moment work is approved", text: "No weekly payout cycle. MON lands in your wallet within seconds." },
-  { icon: UserCheck, title: "One person, one account", text: "Every contributor is verified once, so pay and quality stay fair." },
+  { icon: UserCheck, title: "One person, one account", text: "Connect ORCID once before your first task. GitHub is optional." },
 ];
 
 type Step = "idle" | "connecting" | "signing" | "verifying";
@@ -176,7 +176,7 @@ export default function LoginPage() {
             <ShieldCheck className="size-4 shrink-0 text-money" />
             <p>
               Signing in only asks MetaMask to sign a one-time message. It costs no gas and can&apos;t move funds. Each
-              person may hold one account: you&apos;ll verify your identity once before your first task.
+              person may hold one account: you&apos;ll connect ORCID once before your first task.
             </p>
           </div>
         </div>

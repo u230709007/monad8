@@ -1,90 +1,78 @@
 # Monalyst
 
-AI-training task platform where contributors are paid **by the hour** and every approved task
-settles **instantly in MON on Monad**: no weekly payout cycle, no third-party payout service.
+Monalyst is a task platform for reviewing AI outputs. Contributors sign in with a wallet, complete evaluation work, and earn **MON on Monad** for approved tasks.
 
-- `contracts/`: Foundry project. `TaskPayoutVault` holds the budget, credits approved work
-  (idempotent per task), pays straight to the wallet or accrues a balance the contributor can
-  withdraw at any time, even without the platform.
-- `web/`: Next.js app (UI, API, SQLite, relayer that writes payouts on-chain).
+Pay is hourly. The server measures time on each task, caps billable minutes per project, and settles approved work on-chain. There is no weekly payout cycle.
 
-## Accounts: wallet sign-in, one person per account
+## How it works
 
-- Sign-in is **Sign-In With Ethereum (EIP-4361)**: the wallet signs a one-time message (server nonce,
-  this domain, 10-minute expiry). No gas, no funds moved. The signed-in wallet is also the payout
-  wallet, so pay only ever goes to an address the user proved they control.
-- A wallet alone doesn't prove a unique human, so paid work requires an **identity check** once.
-  The provider's person id is stored as an HMAC (`IDENTITY_SECRET`) under a UNIQUE constraint: the
-  same person signing in with another wallet gets an account that can never be verified.
-- Provider: **Didit** (`web/src/lib/didit.ts`): hosted ID document + selfie check. The result is
-  fetched server-side (the redirect's status is ignored), and only sessions the account started
-  count. Set `DIDIT_API_KEY` and `DIDIT_WORKFLOW_ID`; without them a demo verifier is used locally.
+1. **Sign in with MetaMask.** The wallet signs a one-time message. No gas is spent, and no funds move. The same wallet is the payout address.
+2. **Connect ORCID** when identity checks are on. One ORCID iD maps to one account. GitHub is optional and does not replace ORCID.
+3. **Open a project and start the timesheet timer.** Only one project timer can run at a time.
+4. **Complete the task and submit.** The server records time spent and the answer.
+5. **Review.** Auto-review projects approve work that passes checks. Other work waits for a reviewer.
+6. **Get paid in MON.** Approved work is credited on the payout vault. Instant mode sends MON to the wallet in the same transaction.
 
-## How pay works
+## Tasks
 
-1. A contributor opens a task; the server starts a clock (`task_sessions`).
-2. On submit, billable time = `min(time spent, project cap)`, pay = `hourly rate × billable time`.
-3. Auto-review projects (gold questions + checks) approve at once; manual projects wait for a reviewer.
-4. On approval the relayer calls `credit(worker, amount, taskId, payNow)` on the vault:
-   - **Instantly, every task**: `payNow = true`, MON goes to the wallet in the same transaction.
-   - **At a threshold**: credited to the vault, whole balance sent once it reaches the threshold.
-   - **Manual**: credited to the vault; withdraw any amount from Earnings (relayer pays gas) or sign
-     `withdraw` yourself against the contract.
+Seeded projects use stored prompts and answers. The app does not generate live model responses.
+
+| Project | What the contributor does | Review |
+| --- | --- | --- |
+| Response Comparison | Compare two answers on accuracy, completeness and clarity. Pick A or B and explain why. | Automatic |
+| Sentiment Labeling | Label a short review as positive, negative or neutral. | Automatic |
+| Translation Quality Rating | Rate an English-to-Turkish translation from 1 to 5 and explain the errors. | Expert review |
+
+After a comparison or rating, the result screen shows a quality score out of 100. The score covers detail, specificity, task relevance and a valid decision. It is a text check, not a factual grade. Weak or unclear explanations go to a reviewer.
+
+On **Evaluations**, a contributor can see their comparisons. After at least three approved answers on the same task, the page also shows the group preference, including ties.
+
+## Pay and payouts
+
+Billable time is `min(time spent, project cap)`. Pay is `hourly rate × billable time`.
+
+Each contributor chooses a payout mode on **Earnings**:
+
+- **Instant** — each approved task pays straight to the wallet.
+- **Threshold** — pay accrues in the vault, then the full balance is sent once it reaches the chosen amount.
+- **Manual** — pay accrues in the vault. The contributor can withdraw from Earnings, or call `withdraw` on the contract.
+
+Reviewers use the **Review** screen to approve or reject pending work. Approval pays the contributor at the same time.
+
+## Repository
+
+- `web/` — Next.js app, API, database and payout relayer
+- `contracts/` — Foundry project and `TaskPayoutVault`
+- `docs/SETUP.md` — environment variables, local chain, Monad testnet and Vercel
+- `DEMO.md` — short presentation steps
 
 ## Run locally
 
+Install Node.js, Foundry and MetaMask. Then follow [docs/SETUP.md](docs/SETUP.md) for Anvil, vault deploy and `.env.local`.
+
+From `web/`:
+
 ```bash
-# 1. local chain
-anvil
-
-# 2. deploy the MON vault (anvil's public test keys: local use only)
-cd contracts
-PRIVATE_KEY=0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80 \
-RELAYER=0x70997970C51812dc3A010C7d01b50e0d17dc79C8 \
-forge script script/Deploy.s.sol --rpc-url local --broadcast
-cat deployments/31337.json
-
-# 3. web app
-cd ../web
-cp .env.example .env.local   # fill VAULT_ADDRESS, RELAYER_PRIVATE_KEY (anvil account #1)
 npm install
-npm run dev                  # http://localhost:3000
+npm run dev
 ```
 
-Tests: `cd contracts && forge test`.
+Open [http://localhost:3000](http://localhost:3000).
 
-## Monad testnet
+## Tests
 
-Deploy with `--rpc-url monad_testnet` and a funded deployer key. The vault holds native MON.
-Set `CHAIN_ID=10143`, `RPC_URL=https://testnet-rpc.monad.xyz` and
-`NEXT_PUBLIC_EXPLORER_URL=https://testnet.monadexplorer.com` in `web/.env.local`.
+From `web/`:
 
-## Deploy on Vercel
+```bash
+npm test
+npm run lint
+npm run typecheck
+```
 
-1. In the Vercel project, set **Root Directory** to `web`.
-2. Create a [Turso](https://turso.tech) database (SQLite-compatible, works with serverless).
-   The free plan is enough for this app: $0, no credit card, 5 GB storage. Keep production data
-   on Turso: Vercel `/tmp` SQLite is per-instance and wiped on cold start, which breaks login
-   nonces and sessions.
-3. Add environment variables (Production + Preview):
+From `contracts/`:
 
-   | Variable | Purpose |
-   | --- | --- |
-   | `TURSO_DATABASE_URL` | Turso DB URL (`libsql://…`) |
-   | `TURSO_AUTH_TOKEN` | Turso auth token |
-   | `IDENTITY_SECRET` | Random secret for person hashing (required in production) |
-   | `CHAIN_ID`, `RPC_URL`, `VAULT_ADDRESS`, `RELAYER_PRIVATE_KEY` | Monad payout relayer |
-   | `DIDIT_API_KEY`, `DIDIT_WORKFLOW_ID` | Identity verification (optional at first) |
-   | `REVIEWER_ADDRESSES` | Comma-separated reviewer wallets |
-   | `NEXT_PUBLIC_EXPLORER_URL` | Block explorer links (optional) |
+```bash
+forge test
+```
 
-4. Redeploy. The first request seeds demo projects into the empty Turso database.
-
-Local development still uses the file at `web/data/monalyst.db` when Turso vars are unset.
-
-## Not production-ready yet
-
-- Didit runs on a sandbox key; switch to a live key and add the webhook for decisions made after the user leaves (e.g. manual review). Reviewer checkbox works outside production only.
-- Relayer key lives in `.env.local`; use a KMS/secret manager and a multisig vault admin.
-- Turso replaces local SQLite on Vercel; a dedicated job queue is still needed for heavy relayer load across many instances.
-- KYC/AML, tax reporting and contract audit are required before real money.
+For the local payout flow, run `forge build` in `contracts/`, then `npm run test:integration` in `web/`. That test starts Anvil and a temporary database. It does not send testnet transactions.

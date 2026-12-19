@@ -1,0 +1,20 @@
+import { currentUser, HttpError } from "@/lib/auth";
+import { finishOrcidLink } from "@/lib/orcid";
+
+function back(req: Request, error?: string) {
+  const url = new URL("/verify", req.url);
+  if (error) url.searchParams.set("error", error);
+  return Response.redirect(url);
+}
+
+export async function GET(req: Request) {
+  const user = await currentUser();
+  if (!user) return Response.redirect(new URL("/login", req.url));
+  try {
+    await finishOrcidLink(user, req);
+    return back(req);
+  } catch (e) {
+    const message = e instanceof HttpError ? e.message : "ORCID verification failed. Please try again.";
+    return back(req, message);
+  }
+}

@@ -2,7 +2,8 @@ import { handle, HttpError } from "@/lib/auth";
 import { requireVerifiedUser } from "@/lib/identity";
 import { db } from "@/lib/db";
 import { payFor } from "@/lib/money";
-import { autoReview, validateAnswer } from "@/lib/quality";
+import { assessQuality, autoReview, validateAnswer } from "@/lib/quality";
+import { validComparisonCriteria } from "@/lib/comparison";
 import { payForSubmission } from "@/lib/payouts";
 import { runningTimesheetId } from "@/lib/timesheet";
 
@@ -33,6 +34,8 @@ export const POST = handle(async (req: Request) => {
   const amount = payFor(task.hourly_rate, billed);
 
   try {
+    if (task.task_type === "compare" && answer.criteria !== undefined && !validComparisonCriteria(answer.criteria))
+      throw new Error("Complete all comparison criteria");
     validateAnswer(task.task_type, JSON.parse(task.payload), answer);
   } catch (e) {
     throw new HttpError(400, (e as Error).message);
@@ -70,6 +73,7 @@ export const POST = handle(async (req: Request) => {
     submissionId,
     status: verdict.status,
     note: verdict.note,
+    quality: assessQuality(task.task_type, answer, JSON.parse(task.payload)),
     amount,
     timeSpent,
     billed,

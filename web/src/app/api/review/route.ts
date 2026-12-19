@@ -2,6 +2,7 @@ import { handle, HttpError, requireReviewer } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { payForSubmission } from "@/lib/payouts";
 import { chainConfigured, vaultStats } from "@/lib/chain";
+import { assessQuality } from "@/lib/quality";
 
 export const GET = handle(async () => {
   await requireReviewer();
@@ -14,7 +15,11 @@ export const GET = handle(async () => {
          JOIN projects p ON p.id = t.project_id
          WHERE s.status = 'pending_review' ORDER BY s.id LIMIT 50`,
     )
-    .all()) as { answer: string; payload: string }[]).map((r) => ({ ...r, answer: JSON.parse(r.answer), payload: JSON.parse(r.payload) }));
+    .all()) as { answer: string; payload: string; taskType: string }[]).map((r) => {
+      const answer = JSON.parse(r.answer);
+      const payload = JSON.parse(r.payload);
+      return { ...r, answer, payload, quality: assessQuality(r.taskType, answer, payload) };
+    });
 
   const failed = await d
     .prepare(

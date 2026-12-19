@@ -48,13 +48,13 @@ export default function HomePage() {
   const queue = current ? list.indexOf(current) + 1 : 0;
 
   const notices: Notice[] = [];
-  const identity = (me.data as Me & { identity?: unknown }).identity;
-  if (identity == null)
+  const identity = me.data.identity;
+  if (me.data.identityRequired && identity == null)
     notices.push({
       icon: ShieldCheck,
       tone: "bg-amber-50 text-amber-600",
-      title: "Verify your identity",
-      body: "Paid work needs one verified account per person. Verify once to start tasking.",
+      title: "Connect your ORCID",
+      body: "Paid work needs one ORCID iD per person. GitHub is optional.",
       href: "/verify",
     });
   if (summary.pendingReview > 0)
