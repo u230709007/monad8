@@ -1,0 +1,10 @@
+# local editor / agent config
+.claude/
+
+# secrets
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
