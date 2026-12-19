@@ -6,7 +6,8 @@ settles **instantly in MON on Monad**: no weekly payout cycle, no third-party pa
 - `contracts/`: Foundry project. `TaskPayoutVault` holds the budget, credits approved work
   (idempotent per task), pays straight to the wallet or accrues a balance the contributor can
   withdraw at any time, even without the platform.
-- `web/`: Next.js app (UI, API, SQLite, relayer that writes payouts on-chain).
+- `sdk/`: `@monalyst/sdk`. External backends credit the vault through this package.
+- `web/`: Next.js reference app (UI, API, SQLite). Payout writes go through the SDK.
 
 ## Accounts: wallet sign-in, one person per account
 
@@ -44,7 +45,9 @@ RELAYER=0x70997970C51812dc3A010C7d01b50e0d17dc79C8 \
 forge script script/Deploy.s.sol --rpc-url local --broadcast
 cat deployments/31337.json
 
-# 3. web app
+# 3. SDK, then the reference web app
+cd ../sdk
+npm install
 cd ../web
 cp .env.example .env.local   # fill VAULT_ADDRESS, RELAYER_PRIVATE_KEY (anvil account #1)
 npm install
@@ -61,7 +64,7 @@ Set `CHAIN_ID=10143`, `RPC_URL=https://testnet-rpc.monad.xyz` and
 
 ## Deploy on Vercel
 
-1. In the Vercel project, set **Root Directory** to `web`.
+1. In the Vercel project, keep **Root Directory** as `web` and leave **Include source files outside of the Root Directory** on, so the build can read `../sdk`. The web `prebuild` script installs and compiles the SDK.
 2. Create a [Turso](https://turso.tech) database (SQLite-compatible, works with serverless).
    The free plan is enough for this app: $0, no credit card, 5 GB storage. Keep production data
    on Turso: Vercel `/tmp` SQLite is per-instance and wiped on cold start, which breaks login

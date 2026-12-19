@@ -1,0 +1,31 @@
+{
+  "name": "@monalyst/sdk",
+  "version": "0.1.0",
+  "description": "Payout SDK for TaskPayoutVault on Monad. A platform such as Outlier can credit approved work without adopting the Monalyst app.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./abi": {
+      "types": "./dist/abi.d.ts",
+      "import": "./dist/abi.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test tests/*.test.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "typescript": "^5",
+    "viem": "^2.58.14"
+  }
+}

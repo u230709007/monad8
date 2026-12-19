@@ -1,5 +1,15 @@
 # Monalyst
 
+## Purpose
+
+The purpose of Monalyst is payout infrastructure that a platform such as Outlier can take and use in its SDK.
+
+An integrating platform keeps its own contributor UI, task routing, and review pipeline. From `@monalyst/sdk` it can credit approved work in MON on Monad, choose instant or accrued payout, and let a worker withdraw from the vault. Wallet sign-in, unique-person checks, and hourly timesheet math stay in the reference app.
+
+This repository ships three layers: the `TaskPayoutVault` contract, the TypeScript SDK, and a reference web app that runs the full contributor flow on top of that SDK.
+
+## Reference app
+
 Monalyst is a task platform for reviewing AI outputs. Contributors sign in with a wallet, complete evaluation work, and earn **MON on Monad** for approved tasks.
 
 Pay is hourly. The server measures time on each task, caps billable minutes per project, and settles approved work on-chain. There is no weekly payout cycle.
@@ -39,9 +49,34 @@ Each contributor chooses a payout mode on **Earnings**:
 
 Reviewers use the **Review** screen to approve or reject pending work. Approval pays the contributor at the same time.
 
+## SDK
+
+`sdk/` is `@monalyst/sdk`. An external backend imports `MonalystVault` and `taskIdFrom`, then credits its own task ids. See [sdk/README.md](sdk/README.md).
+
+```ts
+import { MonalystVault, taskIdFrom } from "@monalyst/sdk";
+
+const vault = new MonalystVault({
+  rpcUrl: process.env.RPC_URL!,
+  chainId: Number(process.env.CHAIN_ID),
+  vaultAddress: process.env.VAULT_ADDRESS as `0x${string}`,
+  relayerPrivateKey: process.env.RELAYER_PRIVATE_KEY as `0x${string}`,
+});
+
+await vault.credit({
+  worker: "0xWorkerAddress",
+  amountWei: 1_000_000_000_000_000_000n,
+  taskId: taskIdFrom("outlier", "job-123"),
+  payNow: true,
+});
+```
+
+The vault accepts a caller-supplied `taskId`, refuses a second payment for the same id, and lets a worker withdraw without the platform. The reference app hashes its submission ids with `taskIdFrom("monalyst", ...)`.
+
 ## Repository
 
-- `web/` — Next.js app, API, database and payout relayer
+- `sdk/` — TypeScript payout SDK (`@monalyst/sdk`)
+- `web/` — Next.js reference app, API, database and payout relayer
 - `contracts/` — Foundry project and `TaskPayoutVault`
 - `docs/SETUP.md` — environment variables, local chain, Monad testnet and Vercel
 - `DEMO.md` — short presentation steps
@@ -49,6 +84,12 @@ Reviewers use the **Review** screen to approve or reject pending work. Approval 
 ## Run locally
 
 Install Node.js, Foundry and MetaMask. Then follow [docs/SETUP.md](docs/SETUP.md) for Anvil, vault deploy and `.env.local`.
+
+From `sdk/`:
+
+```bash
+npm install
+```
 
 From `web/`:
 
@@ -60,6 +101,12 @@ npm run dev
 Open [http://localhost:3000](http://localhost:3000).
 
 ## Tests
+
+From `sdk/`:
+
+```bash
+npm test
+```
 
 From `web/`:
 

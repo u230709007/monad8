@@ -76,6 +76,7 @@ try {
     });
   }
   await symlink(path.join(web, "node_modules"), path.join(temp, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+  await readFile(path.join(root, "sdk/dist/index.js"));
   const port = await freePort();
   const base = `http://localhost:${port}`;
   next = capture(spawn(process.execPath, [path.join(web, "node_modules/next/dist/bin/next"), "dev", "--webpack", "--hostname", "localhost", "--port", String(port)], {
