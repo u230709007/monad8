@@ -10,5 +10,5 @@ export const POST = handle(async (req: Request) => {
   // The message must name the host the user is actually on (phishing protection).
   const domain = new URL(req.url).host;
   const user = await signInWithWallet(body.message, body.signature as Hex, domain, Boolean(body.reviewer));
-  return Response.json({ user: publicUser(user), verified: Boolean(identityOf(user.id)) });
+  return Response.json({ user: publicUser(user), verified: Boolean(await identityOf(user.id)) });
 });

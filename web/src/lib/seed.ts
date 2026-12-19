@@ -1,4 +1,4 @@
-import type { DatabaseSync } from "node:sqlite";
+import type { Db } from "./db";
 
 const MON = 1_000_000;
 
@@ -120,18 +120,18 @@ const projects: SeedProject[] = [
   },
 ];
 
-export function seed(db: DatabaseSync) {
+export async function seed(db: Db) {
   const insertProject = db.prepare(
     `INSERT INTO projects (slug, title, summary, instructions, task_type, hourly_rate, max_minutes, review_mode, est_minutes)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const insertTask = db.prepare("INSERT INTO tasks (project_id, payload, gold) VALUES (?, ?, ?)");
-  db.exec("BEGIN");
+  await db.exec("BEGIN");
   for (const p of projects) {
-    const r = insertProject.run(p.slug, p.title, p.summary, p.instructions, p.task_type, Math.round(p.hourly), p.max_minutes, p.review_mode, p.est_minutes);
+    const r = await insertProject.run(p.slug, p.title, p.summary, p.instructions, p.task_type, Math.round(p.hourly), p.max_minutes, p.review_mode, p.est_minutes);
     for (const t of p.tasks) {
-      insertTask.run(r.lastInsertRowid, JSON.stringify(t.payload), t.gold ? JSON.stringify(t.gold) : null);
+      await insertTask.run(r.lastInsertRowid, JSON.stringify(t.payload), t.gold ? JSON.stringify(t.gold) : null);
     }
   }
-  db.exec("COMMIT");
+  await db.exec("COMMIT");
 }

@@ -21,35 +21,35 @@ export type Summary = {
 };
 
 export async function summaryFor(user: User): Promise<Summary> {
-  const d = db();
-  const one = (sql: string, ...args: (string | number)[]) =>
-    Number((d.prepare(sql).get(...args) as { v: number | null }).v ?? 0);
+  const d = await db();
+  const one = async (sql: string, ...args: (string | number)[]) =>
+    Number(((await d.prepare(sql).get(...args)) as { v: number | null }).v ?? 0);
 
-  const pendingReview = one(`SELECT SUM(amount) AS v FROM submissions WHERE user_id = ? AND status = 'pending_review'`, user.id);
-  const processing = one(`SELECT SUM(amount) AS v FROM ledger WHERE user_id = ? AND kind = 'earning' AND status = 'processing'`, user.id);
-  const lifetime = one(`SELECT SUM(amount) AS v FROM ledger WHERE user_id = ? AND kind = 'earning' AND status = 'confirmed'`, user.id);
-  const unpaid = one(
+  const pendingReview = await one(`SELECT SUM(amount) AS v FROM submissions WHERE user_id = ? AND status = 'pending_review'`, user.id);
+  const processing = await one(`SELECT SUM(amount) AS v FROM ledger WHERE user_id = ? AND kind = 'earning' AND status = 'processing'`, user.id);
+  const lifetime = await one(`SELECT SUM(amount) AS v FROM ledger WHERE user_id = ? AND kind = 'earning' AND status = 'confirmed'`, user.id);
+  const unpaid = await one(
     `SELECT SUM(amount) AS v FROM ledger WHERE user_id = ? AND kind = 'earning' AND status = 'confirmed' AND paid_out = 0`,
     user.id,
   );
   const sentToWallet =
-    one(`SELECT SUM(amount) AS v FROM ledger WHERE user_id = ? AND kind = 'earning' AND status = 'confirmed' AND paid_out = 1`, user.id) +
-    one(`SELECT SUM(amount) AS v FROM ledger WHERE user_id = ? AND kind = 'withdrawal' AND status = 'confirmed'`, user.id);
-  const today = one(
+    (await one(`SELECT SUM(amount) AS v FROM ledger WHERE user_id = ? AND kind = 'earning' AND status = 'confirmed' AND paid_out = 1`, user.id)) +
+    (await one(`SELECT SUM(amount) AS v FROM ledger WHERE user_id = ? AND kind = 'withdrawal' AND status = 'confirmed'`, user.id));
+  const today = await one(
     `SELECT SUM(amount) AS v FROM ledger WHERE user_id = ? AND kind = 'earning' AND status = 'confirmed' AND date(created_at) = date('now')`,
     user.id,
   );
-  const week = one(
+  const week = await one(
     `SELECT SUM(amount) AS v FROM ledger WHERE user_id = ? AND kind = 'earning' AND status = 'confirmed' AND created_at >= datetime('now', '-7 days')`,
     user.id,
   );
-  const secondsWeek = one(
+  const secondsWeek = await one(
     `SELECT SUM(billed_s) AS v FROM submissions WHERE user_id = ? AND status != 'rejected' AND created_at >= datetime('now', '-7 days')`,
     user.id,
   );
-  const tasksDone = one(`SELECT COUNT(*) AS v FROM submissions WHERE user_id = ?`, user.id);
-  const reviewed = one(`SELECT COUNT(*) AS v FROM submissions WHERE user_id = ? AND status != 'pending_review'`, user.id);
-  const approved = one(`SELECT COUNT(*) AS v FROM submissions WHERE user_id = ? AND status = 'approved'`, user.id);
+  const tasksDone = await one(`SELECT COUNT(*) AS v FROM submissions WHERE user_id = ?`, user.id);
+  const reviewed = await one(`SELECT COUNT(*) AS v FROM submissions WHERE user_id = ? AND status != 'pending_review'`, user.id);
+  const approved = await one(`SELECT COUNT(*) AS v FROM submissions WHERE user_id = ? AND status = 'approved'`, user.id);
 
   let withdrawable = 0;
   let chainError: string | null = null;

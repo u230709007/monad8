@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 
 export const GET = handle(async () => {
   const user = await requireUser();
-  const projects = db()
+  const projects = await (await db())
     .prepare(
       `SELECT p.id, p.slug, p.title, p.summary, p.task_type AS taskType, p.hourly_rate AS hourlyRate, p.max_minutes AS maxMinutes,
               p.review_mode AS reviewMode, p.est_minutes AS estMinutes,

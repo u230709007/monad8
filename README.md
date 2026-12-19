@@ -59,9 +59,32 @@ Deploy with `--rpc-url monad_testnet` and a funded deployer key. The vault holds
 Set `CHAIN_ID=10143`, `RPC_URL=https://testnet-rpc.monad.xyz` and
 `NEXT_PUBLIC_EXPLORER_URL=https://testnet.monadexplorer.com` in `web/.env.local`.
 
+## Deploy on Vercel
+
+1. In the Vercel project, set **Root Directory** to `web`.
+2. Create a [Turso](https://turso.tech) database (SQLite-compatible, works with serverless).
+   The free plan is enough for this app: $0, no credit card, 5 GB storage. Keep production data
+   on Turso: Vercel `/tmp` SQLite is per-instance and wiped on cold start, which breaks login
+   nonces and sessions.
+3. Add environment variables (Production + Preview):
+
+   | Variable | Purpose |
+   | --- | --- |
+   | `TURSO_DATABASE_URL` | Turso DB URL (`libsql://…`) |
+   | `TURSO_AUTH_TOKEN` | Turso auth token |
+   | `IDENTITY_SECRET` | Random secret for person hashing (required in production) |
+   | `CHAIN_ID`, `RPC_URL`, `VAULT_ADDRESS`, `RELAYER_PRIVATE_KEY` | Monad payout relayer |
+   | `DIDIT_API_KEY`, `DIDIT_WORKFLOW_ID` | Identity verification (optional at first) |
+   | `REVIEWER_ADDRESSES` | Comma-separated reviewer wallets |
+   | `NEXT_PUBLIC_EXPLORER_URL` | Block explorer links (optional) |
+
+4. Redeploy. The first request seeds demo projects into the empty Turso database.
+
+Local development still uses the file at `web/data/monalyst.db` when Turso vars are unset.
+
 ## Not production-ready yet
 
 - Didit runs on a sandbox key; switch to a live key and add the webhook for decisions made after the user leaves (e.g. manual review). Reviewer checkbox works outside production only.
 - Relayer key lives in `.env.local`; use a KMS/secret manager and a multisig vault admin.
-- SQLite + in-process relayer queue; move to Postgres and a job queue for multiple instances.
+- Turso replaces local SQLite on Vercel; a dedicated job queue is still needed for heavy relayer load across many instances.
 - KYC/AML, tax reporting and contract audit are required before real money.

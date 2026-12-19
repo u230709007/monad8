@@ -5,20 +5,18 @@ import { chainConfigured, vaultStats } from "@/lib/chain";
 
 export const GET = handle(async () => {
   await requireReviewer();
-  const d = db();
-  const queue = (
-    d
-      .prepare(
-        `SELECT s.id, s.answer, s.created_at AS createdAt, s.time_spent_s AS timeSpent,
+  const d = await db();
+  const queue = ((await d
+    .prepare(
+      `SELECT s.id, s.answer, s.created_at AS createdAt, s.time_spent_s AS timeSpent,
                 u.name AS worker, p.title AS project, p.task_type AS taskType, s.amount, s.billed_s AS billed, p.hourly_rate AS hourlyRate, t.payload
          FROM submissions s JOIN users u ON u.id = s.user_id JOIN tasks t ON t.id = s.task_id
          JOIN projects p ON p.id = t.project_id
          WHERE s.status = 'pending_review' ORDER BY s.id LIMIT 50`,
-      )
-      .all() as { answer: string; payload: string }[]
-  ).map((r) => ({ ...r, answer: JSON.parse(r.answer), payload: JSON.parse(r.payload) }));
+    )
+    .all()) as { answer: string; payload: string }[]).map((r) => ({ ...r, answer: JSON.parse(r.answer), payload: JSON.parse(r.payload) }));
 
-  const failed = d
+  const failed = await d
     .prepare(
       `SELECT l.id, l.amount, l.error, l.created_at AS createdAt, u.name AS worker
        FROM ledger l JOIN users u ON u.id = l.user_id WHERE l.status = 'failed' AND l.kind = 'earning' ORDER BY l.id DESC LIMIT 50`,
@@ -45,7 +43,7 @@ export const POST = handle(async (req: Request) => {
   const note = String(body.note ?? "").trim().slice(0, 500) || null;
   if (body.decision === "reject" && !note) throw new HttpError(400, "Add a short reason when rejecting");
 
-  const r = db()
+  const r = await (await db())
     .prepare(
       `UPDATE submissions SET status = ?, review_note = ?, reviewed_by = ?, reviewed_at = datetime('now')
        WHERE id = ? AND status = 'pending_review'`,

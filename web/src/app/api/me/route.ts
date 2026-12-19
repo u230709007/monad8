@@ -6,7 +6,7 @@ export const GET = handle(async () => {
   const user = await requireUser();
   return Response.json({
     user: publicUser(user),
-    identity: identityOf(user.id),
+    identity: await identityOf(user.id),
     summary: await summaryFor(user),
     chain: chainInfo,
   });

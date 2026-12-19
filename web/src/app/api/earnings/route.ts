@@ -12,8 +12,8 @@ export const POST = handle(async () => {
 
 export const GET = handle(async () => {
   const user = await requireUser();
-  const d = db();
-  const ledger = d
+  const d = await db();
+  const ledger = await d
     .prepare(
       `SELECT l.id, l.kind, l.amount, l.status, l.tx_hash AS txHash, l.error, l.paid_out AS paidOut,
               l.trigger, l.wallet_address AS wallet, l.created_at AS createdAt, p.title AS project, s.billed_s AS billed
@@ -24,7 +24,7 @@ export const GET = handle(async () => {
        WHERE l.user_id = ? ORDER BY l.id DESC LIMIT 100`,
     )
     .all(user.id);
-  const submissions = d
+  const submissions = await d
     .prepare(
       `SELECT s.id, s.status, s.review_note AS note, s.created_at AS createdAt, p.title AS project, s.amount, s.billed_s AS billed
        FROM submissions s JOIN tasks t ON t.id = s.task_id JOIN projects p ON p.id = t.project_id

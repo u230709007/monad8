@@ -13,19 +13,18 @@ export const POST = handle(async (req: Request) => {
   const taskId = Number(body.taskId);
   const answer = body.answer ?? {};
 
-  const d = db();
-  const task = d
+  const d = await db();
+  const task = (await d
     .prepare(
       `SELECT t.id, t.payload, t.gold, t.project_id, p.task_type, p.review_mode, p.hourly_rate, p.max_minutes
        FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.id = ? AND p.status = 'active'`,
     )
-    .get(taskId) as
+    .get(taskId)) as
     | { id: number; payload: string; gold: string | null; project_id: number; task_type: string; review_mode: string; hourly_rate: number; max_minutes: number }
     | undefined;
   if (!task) throw new HttpError(404, "Task not found");
 
-  // Time is measured on the server, from the moment the task was served, never trusted from the client.
-  const session = d.prepare("SELECT started_at FROM task_sessions WHERE user_id = ? AND task_id = ?").get(user.id, task.id) as
+  const session = (await d.prepare("SELECT started_at FROM task_sessions WHERE user_id = ? AND task_id = ?").get(user.id, task.id)) as
     | { started_at: number }
     | undefined;
   if (!session) throw new HttpError(400, "Open the task before submitting it");
@@ -39,16 +38,27 @@ export const POST = handle(async (req: Request) => {
     throw new HttpError(400, (e as Error).message);
   }
 
-  const verdict = autoReview(task.review_mode, task.task_type, answer, task.gold ? JSON.parse(task.gold) : null, timeSpent);
+  const verdict = autoReview(task.review_mode, task.task_type, answer, task.gold ? JSON.parse(task.gold) : null, timeSpent, JSON.parse(task.payload));
 
   let submissionId: number;
   try {
-    const r = d
+    const r = await d
       .prepare(
         `INSERT INTO submissions (task_id, user_id, timesheet_id, answer, status, review_note, time_spent_s, billed_s, amount, reviewed_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? != 'pending_review' THEN datetime('now') END)`,
       )
-      .run(task.id, user.id, runningTimesheetId(user.id, task.project_id), JSON.stringify(answer), verdict.status, verdict.note, timeSpent, billed, amount, verdict.status);
+      .run(
+        task.id,
+        user.id,
+        await runningTimesheetId(user.id, task.project_id),
+        JSON.stringify(answer),
+        verdict.status,
+        verdict.note,
+        timeSpent,
+        billed,
+        amount,
+        verdict.status,
+      );
     submissionId = Number(r.lastInsertRowid);
   } catch {
     throw new HttpError(409, "You already submitted this task");

@@ -21,12 +21,13 @@ export type User = {
 export async function currentUser(): Promise<User | null> {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!token) return null;
-  const row = db()
+  const d = await db();
+  const row = (await d
     .prepare(
       `SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token = ? AND s.expires_at > datetime('now')`,
     )
-    .get(token) as User | undefined;
+    .get(token)) as User | undefined;
   return row ?? null;
 }
 
@@ -45,11 +46,11 @@ export async function requireReviewer(): Promise<User> {
 const NONCE_TTL_MS = 10 * 60 * 1000;
 
 /** Issue a one-time nonce for a Sign-In With Ethereum (EIP-4361) message. */
-export function createNonce(): string {
-  const d = db();
-  d.prepare("DELETE FROM auth_nonces WHERE expires_at < ?").run(Date.now());
+export async function createNonce(): Promise<string> {
+  const d = await db();
+  await d.prepare("DELETE FROM auth_nonces WHERE expires_at < ?").run(Date.now());
   const nonce = generateSiweNonce();
-  d.prepare("INSERT INTO auth_nonces (nonce, expires_at) VALUES (?, ?)").run(nonce, Date.now() + NONCE_TTL_MS);
+  await d.prepare("INSERT INTO auth_nonces (nonce, expires_at) VALUES (?, ?)").run(nonce, Date.now() + NONCE_TTL_MS);
   return nonce;
 }
 
@@ -73,9 +74,9 @@ export async function signInWithWallet(message: string, signature: Hex, domain: 
   if (!validateSiweMessage({ message: fields, domain }))
     throw new HttpError(400, "The sign-in message is for another site or has expired");
 
-  const d = db();
+  const d = await db();
   // Consume the nonce first so a signature can never be replayed.
-  const used = d.prepare("DELETE FROM auth_nonces WHERE nonce = ? AND expires_at >= ?").run(fields.nonce, Date.now());
+  const used = await d.prepare("DELETE FROM auth_nonces WHERE nonce = ? AND expires_at >= ?").run(fields.nonce, Date.now());
   if (used.changes === 0) throw new HttpError(400, "This sign-in request expired. Please try again");
 
   const address = getAddress(fields.address);
@@ -87,20 +88,20 @@ export async function signInWithWallet(message: string, signature: Hex, domain: 
   if (!valid) throw new HttpError(401, "The signature doesn't match this wallet");
 
   const reviewer = isConfiguredReviewer(address) || (demoReviewer && process.env.NODE_ENV !== "production");
-  const existing = d.prepare("SELECT * FROM users WHERE wallet_address = ?").get(address) as User | undefined;
+  const existing = (await d.prepare("SELECT * FROM users WHERE wallet_address = ?").get(address)) as User | undefined;
   let user: User;
   if (existing) {
-    if (reviewer && existing.role !== "reviewer") d.prepare("UPDATE users SET role = 'reviewer' WHERE id = ?").run(existing.id);
-    user = d.prepare("SELECT * FROM users WHERE id = ?").get(existing.id) as User;
+    if (reviewer && existing.role !== "reviewer") await d.prepare("UPDATE users SET role = 'reviewer' WHERE id = ?").run(existing.id);
+    user = (await d.prepare("SELECT * FROM users WHERE id = ?").get(existing.id)) as User;
   } else {
     const name = `${address.slice(0, 6)}…${address.slice(-4)}`;
-    const r = d
+    const r = await d
       .prepare("INSERT INTO users (wallet_address, name, role) VALUES (?, ?, ?)")
       .run(address, name, reviewer ? "reviewer" : "worker");
-    user = d.prepare("SELECT * FROM users WHERE id = ?").get(r.lastInsertRowid) as User;
+    user = (await d.prepare("SELECT * FROM users WHERE id = ?").get(r.lastInsertRowid)) as User;
   }
   const token = crypto.randomBytes(32).toString("hex");
-  d.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, datetime('now', '+30 days'))").run(token, user.id);
+  await d.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, datetime('now', '+30 days'))").run(token, user.id);
   (await cookies()).set(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
@@ -114,7 +115,7 @@ export async function signInWithWallet(message: string, signature: Hex, domain: 
 export async function signOut() {
   const store = await cookies();
   const token = store.get(SESSION_COOKIE)?.value;
-  if (token) db().prepare("DELETE FROM sessions WHERE token = ?").run(token);
+  if (token) await (await db()).prepare("DELETE FROM sessions WHERE token = ?").run(token);
   store.delete(SESSION_COOKIE);
 }
 
@@ -135,7 +136,12 @@ export function handle<A extends unknown[]>(fn: (...args: A) => Promise<Response
     } catch (e) {
       if (e instanceof HttpError) return Response.json({ error: e.message }, { status: e.status });
       console.error(e);
-      return Response.json({ error: "Something went wrong" }, { status: 500 });
+      const detail = e instanceof Error ? e.message : String(e);
+      const hint =
+        process.env.VERCEL && !process.env.TURSO_DATABASE_URL
+          ? " Add TURSO_DATABASE_URL and TURSO_AUTH_TOKEN in Vercel."
+          : "";
+      return Response.json({ error: detail ? `${detail}${hint}` : "Something went wrong" }, { status: 500 });
     }
   };
 }

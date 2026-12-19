@@ -48,8 +48,8 @@ function relayer() {
  * database's install id: submission ids restart after a DB reset and must not collide with
  * task ids the vault has already paid.
  */
-export function taskIdFor(submissionId: number | bigint): Hash {
-  return keccak256(toHex(`monalyst:${installId()}:submission:${submissionId}`));
+export async function taskIdFor(submissionId: number | bigint): Promise<Hash> {
+  return keccak256(toHex(`monalyst:${await installId()}:submission:${submissionId}`));
 }
 
 // The relayer sends one transaction at a time so nonces never collide.
@@ -78,8 +78,9 @@ async function send(functionName: "credit" | "withdrawFor", args: readonly unkno
   });
 }
 
-export function creditOnChain(worker: Address, amountMicro: bigint, submissionId: number, payNow: boolean) {
-  return send("credit", [worker, toWei(amountMicro), taskIdFor(submissionId), payNow]);
+export async function creditOnChain(worker: Address, amountMicro: bigint, submissionId: number, payNow: boolean) {
+  const taskId = await taskIdFor(submissionId);
+  return send("credit", [worker, toWei(amountMicro), taskId, payNow]);
 }
 
 export function withdrawForOnChain(worker: Address, amountMicro: bigint) {

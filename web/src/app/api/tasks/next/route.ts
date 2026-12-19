@@ -18,34 +18,35 @@ type ProjectRow = {
 export const GET = handle(async (req: Request) => {
   const user = await requireVerifiedUser();
   const slug = new URL(req.url).searchParams.get("project") ?? "";
-  const d = db();
-  const project = d.prepare("SELECT * FROM projects WHERE slug = ? AND status = 'active'").get(slug) as ProjectRow | undefined;
+  const d = await db();
+  const project = (await d.prepare("SELECT * FROM projects WHERE slug = ? AND status = 'active'").get(slug)) as ProjectRow | undefined;
   if (!project) throw new HttpError(404, "Project not found");
 
-  // Gold answers never leave the server.
-  const task = d
+  const task = (await d
     .prepare(
       `SELECT t.id, t.payload FROM tasks t WHERE t.project_id = ?
        AND NOT EXISTS (SELECT 1 FROM submissions s WHERE s.task_id = t.id AND s.user_id = ?)
        ORDER BY t.id LIMIT 1`,
     )
-    .get(project.id, user.id) as { id: number; payload: string } | undefined;
-  const remaining = (
-    d
-      .prepare(
-        `SELECT COUNT(*) AS n FROM tasks t WHERE t.project_id = ?
+    .get(project.id, user.id)) as { id: number; payload: string } | undefined;
+  const remaining = Number(
+    (
+      (await d
+        .prepare(
+          `SELECT COUNT(*) AS n FROM tasks t WHERE t.project_id = ?
          AND NOT EXISTS (SELECT 1 FROM submissions s WHERE s.task_id = t.id AND s.user_id = ?)`,
-      )
-      .get(project.id, user.id) as { n: number }
-  ).n;
+        )
+        .get(project.id, user.id)) as { n: number }
+    ).n,
+  );
 
-  // Start the server-side clock the first time this worker opens the task. A reload keeps it running.
   let startedAt: number | null = null;
   if (task) {
-    d.prepare("INSERT OR IGNORE INTO task_sessions (user_id, task_id, started_at) VALUES (?, ?, ?)").run(user.id, task.id, Date.now());
-    startedAt = (
-      d.prepare("SELECT started_at FROM task_sessions WHERE user_id = ? AND task_id = ?").get(user.id, task.id) as { started_at: number }
-    ).started_at;
+    await d.prepare("INSERT OR IGNORE INTO task_sessions (user_id, task_id, started_at) VALUES (?, ?, ?)").run(user.id, task.id, Date.now());
+    startedAt = Number(
+      ((await d.prepare("SELECT started_at FROM task_sessions WHERE user_id = ? AND task_id = ?").get(user.id, task.id)) as { started_at: number })
+        .started_at,
+    );
   }
 
   return Response.json({
@@ -63,8 +64,8 @@ export const GET = handle(async (req: Request) => {
     serverNow: Date.now(),
     remaining,
     timer: {
-      running: runningTimesheetId(user.id, project.id) !== null,
-      elsewhere: runningElsewhere(user.id, project.id) ?? null,
+      running: (await runningTimesheetId(user.id, project.id)) !== null,
+      elsewhere: (await runningElsewhere(user.id, project.id)) ?? null,
     },
   });
 });

@@ -3,7 +3,7 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   // Pages read the session cookie and the database on every request, so they
   // stay fully dynamic; cacheComponents is left off on purpose.
-  serverExternalPackages: ["viem"],
+  serverExternalPackages: ["viem", "@libsql/client"],
   turbopack: {
     rules: {
       "*.css": {

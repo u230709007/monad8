@@ -1,4 +1,5 @@
 import "server-only";
+import { createClient, type Client, type InArgs, type Transaction } from "@libsql/client";
 import { DatabaseSync } from "node:sqlite";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -7,28 +8,165 @@ import { seed } from "./seed";
 
 const DB_PATH = process.env.DATABASE_PATH ?? path.join(process.cwd(), "data", "monalyst.db");
 
-const globalForDb = globalThis as unknown as { __monalystDb?: DatabaseSync };
+export type RunResult = { changes: number; lastInsertRowid: number };
 
-function open(): DatabaseSync {
-  fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
-  const db = new DatabaseSync(DB_PATH);
-  db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
-  db.exec(SCHEMA);
-  migrate(db);
-  const count = db.prepare("SELECT COUNT(*) AS n FROM projects").get() as { n: number };
-  if (count.n === 0) seed(db);
-  return db;
+export type Prepared = {
+  get(...params: unknown[]): Promise<unknown>;
+  all(...params: unknown[]): Promise<unknown[]>;
+  run(...params: unknown[]): Promise<RunResult>;
+};
+
+/** Small subset of sqlite / libsql used across the app. */
+export type Db = {
+  exec(sql: string): Promise<void>;
+  prepare(sql: string): Prepared;
+};
+
+const globalForDb = globalThis as unknown as { __monalystDb?: Promise<Db> };
+
+function tursoConfigured(): boolean {
+  return Boolean(process.env.TURSO_DATABASE_URL && process.env.TURSO_AUTH_TOKEN);
 }
 
-function migrate(db: DatabaseSync) {
-  const cols = db.prepare("PRAGMA table_info(submissions)").all() as { name: string }[];
+function wrapSqlite(native: DatabaseSync): Db {
+  return {
+    async exec(sql) {
+      native.exec(sql);
+    },
+    prepare(sql) {
+      const stmt = native.prepare(sql);
+      return {
+        async get(...params: unknown[]) {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          return stmt.get(...(params as any[]));
+        },
+        async all(...params: unknown[]) {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          return stmt.all(...(params as any[])) as unknown[];
+        },
+        async run(...params: unknown[]) {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const r = stmt.run(...(params as any[]));
+          return { changes: Number(r.changes), lastInsertRowid: Number(r.lastInsertRowid) };
+        },
+      };
+    },
+  };
+}
+
+function wrapTurso(client: Client): Db {
+  // Remote Turso/libSQL HTTP requests are autocommit, so BEGIN/COMMIT must use
+  // the client's interactive transaction instead of separate execute() calls.
+  let txn: Transaction | null = null;
+  const executor = () => txn ?? client;
+
+  async function endTxn(kind: "commit" | "rollback") {
+    if (!txn) {
+      if (kind === "commit") throw new Error("No Turso transaction is active");
+      return;
+    }
+    const current = txn;
+    txn = null;
+    try {
+      if (kind === "commit") await current.commit();
+      else await current.rollback();
+    } finally {
+      current.close();
+    }
+  }
+
+  return {
+    async exec(sql) {
+      for (const statement of splitSql(sql)) {
+        const head = statement.replace(/\s+/g, " ").trim().toUpperCase();
+        if (head === "BEGIN" || head.startsWith("BEGIN ")) {
+          if (txn) throw new Error("A Turso transaction is already active");
+          txn = await client.transaction("write");
+          continue;
+        }
+        if (head === "COMMIT" || head === "END" || head === "END TRANSACTION") {
+          await endTxn("commit");
+          continue;
+        }
+        if (head === "ROLLBACK") {
+          await endTxn("rollback");
+          continue;
+        }
+        await executor().execute(statement);
+      }
+    },
+    prepare(sql) {
+      return {
+        async get(...params: unknown[]) {
+          const rs = await executor().execute({ sql, args: params as InArgs });
+          return rs.rows[0];
+        },
+        async all(...params: unknown[]) {
+          const rs = await executor().execute({ sql, args: params as InArgs });
+          return rs.rows as unknown[];
+        },
+        async run(...params: unknown[]) {
+          const rs = await executor().execute({ sql, args: params as InArgs });
+          return { changes: Number(rs.rowsAffected), lastInsertRowid: Number(rs.lastInsertRowid ?? 0) };
+        },
+      };
+    },
+  };
+}
+
+function splitSql(sql: string): string[] {
+  return sql
+    .split(";")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+}
+
+async function migrate(d: Db) {
+  const cols = (await d.prepare("PRAGMA table_info(submissions)").all()) as { name: string }[];
   if (!cols.some((c) => c.name === "timesheet_id")) {
-    db.exec("ALTER TABLE submissions ADD COLUMN timesheet_id INTEGER REFERENCES timesheets(id)");
+    await d.exec("ALTER TABLE submissions ADD COLUMN timesheet_id INTEGER REFERENCES timesheets(id)");
   }
 }
 
-export function db(): DatabaseSync {
-  if (!globalForDb.__monalystDb) globalForDb.__monalystDb = open();
+async function open(): Promise<Db> {
+  if (tursoConfigured()) {
+    const client = createClient({
+      url: process.env.TURSO_DATABASE_URL!,
+      authToken: process.env.TURSO_AUTH_TOKEN!,
+    });
+    const d = wrapTurso(client);
+    for (const statement of splitSql(SCHEMA)) {
+      await client.execute(statement);
+    }
+    await migrate(d);
+    const count = (await d.prepare("SELECT COUNT(*) AS n FROM projects").get()) as { n: number };
+    if (count.n === 0) await seed(d);
+    return d;
+  }
+
+  if (process.env.VERCEL) {
+    throw new Error(
+      "Serverless hosting needs Turso: set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN in Vercel environment variables.",
+    );
+  }
+
+  fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+  const native = new DatabaseSync(DB_PATH);
+  native.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+  native.exec(SCHEMA);
+  await migrate(wrapSqlite(native));
+  const count = native.prepare("SELECT COUNT(*) AS n FROM projects").get() as { n: number };
+  if (count.n === 0) await seed(wrapSqlite(native));
+  return wrapSqlite(native);
+}
+
+export async function db(): Promise<Db> {
+  if (!globalForDb.__monalystDb) {
+    globalForDb.__monalystDb = open().catch((err) => {
+      globalForDb.__monalystDb = undefined;
+      throw err;
+    });
+  }
   return globalForDb.__monalystDb;
 }
 
@@ -36,24 +174,23 @@ export function db(): DatabaseSync {
  * Random id of this database, created once. It is mixed into on-chain task ids so a reset or a
  * second environment sharing the vault can never reuse a task id that was already paid.
  */
-export function installId(): string {
-  const d = db();
-  // Also created here: a connection opened before this table existed never re-runs SCHEMA.
-  d.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
-  d.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('install_id', ?)").run(crypto.randomBytes(16).toString("hex"));
-  return (d.prepare("SELECT value FROM meta WHERE key = 'install_id'").get() as { value: string }).value;
+export async function installId(): Promise<string> {
+  const d = await db();
+  await d.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  await d.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('install_id', ?)").run(crypto.randomBytes(16).toString("hex"));
+  return ((await d.prepare("SELECT value FROM meta WHERE key = 'install_id'").get()) as { value: string }).value;
 }
 
 /** Run fn inside a transaction. */
-export function tx<T>(fn: () => T): T {
-  const d = db();
-  d.exec("BEGIN IMMEDIATE");
+export async function tx<T>(fn: (d: Db) => Promise<T>): Promise<T> {
+  const d = await db();
+  await d.exec("BEGIN IMMEDIATE");
   try {
-    const out = fn();
-    d.exec("COMMIT");
+    const out = await fn(d);
+    await d.exec("COMMIT");
     return out;
   } catch (e) {
-    d.exec("ROLLBACK");
+    await d.exec("ROLLBACK");
     throw e;
   }
 }
@@ -66,11 +203,11 @@ CREATE TABLE IF NOT EXISTS meta (
 
 CREATE TABLE IF NOT EXISTS users (
   id              INTEGER PRIMARY KEY AUTOINCREMENT,
-  wallet_address  TEXT NOT NULL UNIQUE,                    -- sign-in identity and payout address (checksummed)
+  wallet_address  TEXT NOT NULL UNIQUE,
   name            TEXT NOT NULL,
-  role            TEXT NOT NULL DEFAULT 'worker',          -- worker | reviewer
-  payout_mode     TEXT NOT NULL DEFAULT 'instant',         -- instant | threshold | manual
-  payout_threshold INTEGER NOT NULL DEFAULT 10000000,      -- micro-MON
+  role            TEXT NOT NULL DEFAULT 'worker',
+  payout_mode     TEXT NOT NULL DEFAULT 'instant',
+  payout_threshold INTEGER NOT NULL DEFAULT 10000000,
   created_at      TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -80,9 +217,6 @@ CREATE TABLE IF NOT EXISTS sessions (
   expires_at  TEXT NOT NULL
 );
 
--- Proof that an account belongs to a unique human. person_hash is an HMAC of the
--- provider's stable person id (KYC applicant, World ID nullifier...), never the raw id.
--- UNIQUE(person_hash) is what enforces one account per person across wallets.
 CREATE TABLE IF NOT EXISTS identities (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id      INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
@@ -91,10 +225,16 @@ CREATE TABLE IF NOT EXISTS identities (
   verified_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
--- One-time Sign-In With Ethereum nonces.
 CREATE TABLE IF NOT EXISTS auth_nonces (
   nonce       TEXT PRIMARY KEY,
-  expires_at  INTEGER NOT NULL                             -- unix ms
+  expires_at  INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS identity_sessions (
+  session_id  TEXT PRIMARY KEY,
+  user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  status      TEXT NOT NULL,
+  created_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE IF NOT EXISTS projects (
@@ -103,10 +243,10 @@ CREATE TABLE IF NOT EXISTS projects (
   title         TEXT NOT NULL,
   summary       TEXT NOT NULL,
   instructions  TEXT NOT NULL,
-  task_type     TEXT NOT NULL,                             -- compare | classify | rate
-  hourly_rate   INTEGER NOT NULL,                          -- micro-MON per hour
-  max_minutes   INTEGER NOT NULL,                          -- billable time cap per task
-  review_mode   TEXT NOT NULL,                             -- auto | manual
+  task_type     TEXT NOT NULL,
+  hourly_rate   INTEGER NOT NULL,
+  max_minutes   INTEGER NOT NULL,
+  review_mode   TEXT NOT NULL,
   est_minutes   INTEGER NOT NULL,
   status        TEXT NOT NULL DEFAULT 'active'
 );
@@ -114,65 +254,61 @@ CREATE TABLE IF NOT EXISTS projects (
 CREATE TABLE IF NOT EXISTS tasks (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   project_id  INTEGER NOT NULL REFERENCES projects(id),
-  payload     TEXT NOT NULL,                               -- JSON
-  gold        TEXT                                         -- JSON, hidden quality-check answer
+  payload     TEXT NOT NULL,
+  gold        TEXT
 );
 
 CREATE TABLE IF NOT EXISTS submissions (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   task_id       INTEGER NOT NULL REFERENCES tasks(id),
   user_id       INTEGER NOT NULL REFERENCES users(id),
-  answer        TEXT NOT NULL,                             -- JSON
-  status        TEXT NOT NULL DEFAULT 'pending_review',    -- pending_review | approved | rejected
+  answer        TEXT NOT NULL,
+  status        TEXT NOT NULL DEFAULT 'pending_review',
   review_note   TEXT,
   reviewed_by   INTEGER REFERENCES users(id),
-  time_spent_s  INTEGER NOT NULL DEFAULT 0,                -- measured on the server
-  billed_s      INTEGER NOT NULL DEFAULT 0,                -- min(time_spent_s, project cap)
-  amount        INTEGER NOT NULL DEFAULT 0,                -- hourly_rate * billed_s / 3600, micro-MON
+  time_spent_s  INTEGER NOT NULL DEFAULT 0,
+  billed_s      INTEGER NOT NULL DEFAULT 0,
+  amount        INTEGER NOT NULL DEFAULT 0,
   created_at    TEXT NOT NULL DEFAULT (datetime('now')),
   reviewed_at   TEXT,
   UNIQUE (task_id, user_id)
 );
 
--- When a worker opened a task: the server-side clock for hourly pay.
 CREATE TABLE IF NOT EXISTS task_sessions (
   user_id     INTEGER NOT NULL REFERENCES users(id),
   task_id     INTEGER NOT NULL REFERENCES tasks(id),
-  started_at  INTEGER NOT NULL,                            -- unix ms
+  started_at  INTEGER NOT NULL,
   PRIMARY KEY (user_id, task_id)
 );
 
--- Every money movement. amount in micro-MON.
 CREATE TABLE IF NOT EXISTS ledger (
   id             INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id        INTEGER NOT NULL REFERENCES users(id),
-  kind           TEXT NOT NULL,                            -- earning | withdrawal
+  kind           TEXT NOT NULL,
   amount         INTEGER NOT NULL,
   submission_id  INTEGER UNIQUE REFERENCES submissions(id),
   wallet_address TEXT NOT NULL,
-  paid_out       INTEGER NOT NULL DEFAULT 0,               -- earning sent straight to wallet
-  trigger        TEXT,                                     -- task | manual | auto | wallet_change
-  status         TEXT NOT NULL DEFAULT 'processing',       -- processing | confirmed | failed
+  paid_out       INTEGER NOT NULL DEFAULT 0,
+  trigger        TEXT,
+  status         TEXT NOT NULL DEFAULT 'processing',
   tx_hash        TEXT,
   error          TEXT,
   created_at     TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
--- Timesheet sessions: the timer a worker starts and pauses while tasking on a project.
--- Time is measured on the server: active_s is the closed running time, running_since the open stretch.
 CREATE TABLE IF NOT EXISTS timesheets (
   id             INTEGER PRIMARY KEY AUTOINCREMENT,
-  code           TEXT NOT NULL UNIQUE,                     -- public session id shown to the worker
+  code           TEXT NOT NULL UNIQUE,
   user_id        INTEGER NOT NULL REFERENCES users(id),
   project_id     INTEGER NOT NULL REFERENCES projects(id),
   title          TEXT NOT NULL,
   active_s       INTEGER NOT NULL DEFAULT 0,
-  running_since  INTEGER,                                  -- unix ms, NULL while paused
-  started_at     INTEGER NOT NULL,                         -- unix ms
-  ended_at       INTEGER                                   -- unix ms, NULL while open
+  running_since  INTEGER,
+  started_at     INTEGER NOT NULL,
+  ended_at       INTEGER
 );
-CREATE INDEX IF NOT EXISTS idx_timesheet_user ON timesheets(user_id, project_id, started_at);
 
+CREATE INDEX IF NOT EXISTS idx_timesheet_user ON timesheets(user_id, project_id, started_at);
 CREATE INDEX IF NOT EXISTS idx_ledger_user ON ledger(user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_sub_user ON submissions(user_id, created_at);
 `;

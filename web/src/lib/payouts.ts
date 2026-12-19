@@ -32,32 +32,32 @@ function errorText(e: unknown): string {
  * has already paid.
  */
 export async function payForSubmission(submissionId: number): Promise<LedgerRow | null> {
-  const d = db();
-  const row = d
+  const d = await db();
+  const row = (await d
     .prepare(
       `SELECT s.id, s.status, s.user_id, s.amount, u.wallet_address, u.payout_mode
        FROM submissions s JOIN users u ON u.id = s.user_id WHERE s.id = ?`,
     )
-    .get(submissionId) as
+    .get(submissionId)) as
     | { id: number; status: string; user_id: number; amount: number; wallet_address: string | null; payout_mode: string }
     | undefined;
   if (!row || row.status !== "approved" || row.amount <= 0) return null;
   if (!row.wallet_address) throw new HttpError(400, "Add a payout wallet first");
 
-  let ledger = d.prepare("SELECT * FROM ledger WHERE submission_id = ?").get(submissionId) as LedgerRow | undefined;
+  let ledger = (await d.prepare("SELECT * FROM ledger WHERE submission_id = ?").get(submissionId)) as LedgerRow | undefined;
   if (ledger && ledger.status !== "failed") return ledger;
 
   const payNow = row.payout_mode === "instant";
   if (!ledger) {
-    const r = d
+    const r = await d
       .prepare(
         `INSERT INTO ledger (user_id, kind, amount, submission_id, wallet_address, paid_out, trigger)
          VALUES (?, 'earning', ?, ?, ?, ?, 'task')`,
       )
       .run(row.user_id, row.amount, submissionId, row.wallet_address, payNow ? 1 : 0);
-    ledger = d.prepare("SELECT * FROM ledger WHERE id = ?").get(r.lastInsertRowid) as LedgerRow;
+    ledger = (await d.prepare("SELECT * FROM ledger WHERE id = ?").get(r.lastInsertRowid)) as LedgerRow;
   } else {
-    d.prepare("UPDATE ledger SET status = 'processing', error = NULL, wallet_address = ?, paid_out = ? WHERE id = ?").run(
+    await d.prepare("UPDATE ledger SET status = 'processing', error = NULL, wallet_address = ?, paid_out = ? WHERE id = ?").run(
       row.wallet_address,
       payNow ? 1 : 0,
       ledger.id,
@@ -65,28 +65,27 @@ export async function payForSubmission(submissionId: number): Promise<LedgerRow 
   }
 
   if (!chainConfigured()) {
-    d.prepare("UPDATE ledger SET status = 'failed', error = ? WHERE id = ?").run("Chain connection is not configured (.env.local)", ledger.id);
-    return d.prepare("SELECT * FROM ledger WHERE id = ?").get(ledger.id) as LedgerRow;
+    await d.prepare("UPDATE ledger SET status = 'failed', error = ? WHERE id = ?").run("Chain connection is not configured (.env.local)", ledger.id);
+    return (await d.prepare("SELECT * FROM ledger WHERE id = ?").get(ledger.id)) as LedgerRow;
   }
 
   try {
     const hash = await creditOnChain(row.wallet_address as Address, BigInt(row.amount), submissionId, payNow);
-    d.prepare("UPDATE ledger SET status = 'confirmed', tx_hash = ? WHERE id = ?").run(hash, ledger.id);
+    await d.prepare("UPDATE ledger SET status = 'confirmed', tx_hash = ? WHERE id = ?").run(hash, ledger.id);
   } catch (e) {
     const msg = errorText(e);
-    // The credit landed earlier but was never recorded: treat as paid.
     const status = msg.includes("TaskAlreadyPaid") ? "confirmed" : "failed";
-    d.prepare("UPDATE ledger SET status = ?, error = ? WHERE id = ?").run(status, status === "failed" ? msg : null, ledger.id);
+    await d.prepare("UPDATE ledger SET status = ?, error = ? WHERE id = ?").run(status, status === "failed" ? msg : null, ledger.id);
   }
 
   if (row.payout_mode === "threshold") {
     await maybeAutoWithdraw(row.user_id).catch((e) => console.error("auto-withdraw", e));
   }
-  return d.prepare("SELECT * FROM ledger WHERE id = ?").get(ledger.id) as LedgerRow;
+  return (await d.prepare("SELECT * FROM ledger WHERE id = ?").get(ledger.id)) as LedgerRow;
 }
 
 async function maybeAutoWithdraw(userId: number) {
-  const user = db().prepare("SELECT * FROM users WHERE id = ?").get(userId) as User;
+  const user = (await (await db()).prepare("SELECT * FROM users WHERE id = ?").get(userId)) as User;
   if (!user.wallet_address || user.payout_mode !== "threshold") return;
   const bal = await vaultBalanceOf(user.wallet_address as Address);
   if (bal >= BigInt(user.payout_threshold) && bal > 0n) {
@@ -106,27 +105,27 @@ export async function withdraw(user: User, amount: number, trigger: "manual" | "
   const bal = await vaultBalanceOf(target);
   if (BigInt(amount) > bal) throw new HttpError(400, `Your withdrawable balance is ${formatMon(bal)} MON`);
 
-  const d = db();
-  const r = d
+  const d = await db();
+  const r = await d
     .prepare(`INSERT INTO ledger (user_id, kind, amount, wallet_address, trigger) VALUES (?, 'withdrawal', ?, ?, ?)`)
     .run(user.id, amount, target, trigger);
   try {
     const hash = await withdrawForOnChain(target, BigInt(amount));
-    d.prepare("UPDATE ledger SET status = 'confirmed', tx_hash = ? WHERE id = ?").run(hash, r.lastInsertRowid);
+    await d.prepare("UPDATE ledger SET status = 'confirmed', tx_hash = ? WHERE id = ?").run(hash, r.lastInsertRowid);
   } catch (e) {
-    d.prepare("UPDATE ledger SET status = 'failed', error = ? WHERE id = ?").run(errorText(e), r.lastInsertRowid);
+    await d.prepare("UPDATE ledger SET status = 'failed', error = ? WHERE id = ?").run(errorText(e), r.lastInsertRowid);
     throw new HttpError(502, "The withdrawal failed on-chain: " + errorText(e));
   }
-  return d.prepare("SELECT * FROM ledger WHERE id = ?").get(r.lastInsertRowid) as LedgerRow;
+  return (await d.prepare("SELECT * FROM ledger WHERE id = ?").get(r.lastInsertRowid)) as LedgerRow;
 }
 
 /** Retry every failed earning of a user (or all users when userId is omitted). */
 export async function retryFailedEarnings(userId?: number) {
-  const rows = db()
+  const rows = (await (await db())
     .prepare(
       `SELECT submission_id FROM ledger WHERE kind = 'earning' AND status = 'failed' ${userId ? "AND user_id = ?" : ""}`,
     )
-    .all(...(userId ? [userId] : [])) as { submission_id: number }[];
+    .all(...(userId ? [userId] : []))) as { submission_id: number }[];
   for (const r of rows) await payForSubmission(r.submission_id);
   return rows.length;
 }

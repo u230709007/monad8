@@ -28,10 +28,13 @@ export function ShowInMetaMask({ chain, wallet }: { chain: Me["chain"]; wallet?:
   }, []);
 
   useEffect(() => {
-    void refresh();
     const onChange = () => void refresh();
+    const frame = window.requestAnimationFrame(onChange);
     window.addEventListener("focus", onChange);
-    return () => window.removeEventListener("focus", onChange);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("focus", onChange);
+    };
   }, [refresh]);
 
   async function run() {
